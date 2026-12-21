@@ -9,27 +9,30 @@ the [Cyberpunk RED Core](https://gitlab.com/cyberpunk-red-team/fvtt-cyberpunk-re
 first-class actors**. Place them on the map, track structural damage via token bars, manage upgrades, mount weapons, and
 roll attacks/damage directly from the vehicle sheet.
 
-![Vehicle Sheet](docs/sheet.png)
+![Vehicle Sheet](docs/sheet.webp)
 
 ## Features
 
 - **Vehicle Actor Type** — custom actor sub-type with a dedicated data model (SDP, SP, seats, combat speed, narrative
-  speed, vehicle type, notes).
+  speed, linked vehicle item, passengers, notes).
 - **Dedicated Vehicle Sheet** — purpose-built character sheet with an SDP health bar, drag-and-drop inventory, and
   rich-text notes.
 - **Token Integration** — vehicles are created as linked tokens with SDP displayed on the token bar by default.
-- **Configure from Item** — one-click dialog to copy stats (SDP, seats, speed, image, notes) from any vehicle item in
-  your world.
+- **Drag-and-Drop Vehicle Presets** — drag any vehicle item from the world or compendiums onto the sheet to apply its
+  stats (SDP, seats, speed, image, notes) and link it in the header, with quick open, replace confirmation, and unlink.
+- **Passengers & Seat Tracking** — add characters, mooks, and demons via drag-and-drop or the add button; tracks
+  occupied seats against capacity while demons ride without taking a seat.
 - **Vehicle Upgrades** — drag vehicle upgrade items onto the sheet; modifiers are automatically applied to SDP, seats,
   and combat speed.
 - **Vehicle Weapon Mounting** — keep weapons in trunk inventory and mount them only when compatible upgrades are
   installed.
 - **Mounted Weapon Actions** — mook-style controls on mounted weapons: Aim, Change Ammo, Reload, Roll Attack, and Roll
   Damage.
-- **Vehicle Combat Flow** — attack rolls use the active assigned actor (with picker fallback), while damage rolls stay
-  vehicle-driven and ammo-aware.
+- **Vehicle Combat Flow** — attack rolls use eligible passengers inside the vehicle (auto-picked when a player owns a
+  single passenger, picker dialog otherwise), support demon Combat Number rolls and localized weapon skills, while
+  damage rolls stay vehicle-driven and ammo-aware.
 - **Trunk Quantity Controls** — all trunk items show quantity; ammo is editable, non-ammo quantities are read-only.
-- **Localization** — English and Polish translations included.
+- **Localization** — English, Polish, and Russian translations included.
 
 ## Installation
 
