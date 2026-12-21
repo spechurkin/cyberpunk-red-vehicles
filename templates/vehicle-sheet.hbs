@@ -4,19 +4,36 @@
         <div class="vehicle-header-fields">
             <input class="vehicle-name" name="name" type="text" value="{{actor.name}}"
                    placeholder="{{localize 'CPRVEHICLES.Fields.Name'}}" {{#unless editable}}disabled{{/unless}} />
-            <div class="vehicle-type-row">
+            <div class="vehicle-type-row vehicle-source-slot {{#if sourceVehicle}}is-linked{{else}}is-empty{{/if}}">
                 <label>{{localize "CPRVEHICLES.Fields.VehicleType"}}</label>
-                <select name="system.vehicleType" {{#unless editable}}disabled{{/unless}}>
-                    {{#each vehicleTypeChoices as |label key|}}
-                        <option value="{{key}}" {{#if (eq key ../system.vehicleType)}}selected{{/if}}>{{label}}</option>
-                    {{/each}}
-                </select>
+                {{#if sourceVehicle}}
+                    <div class="vehicle-source-item">
+                        {{#if sourceVehicle.img}}
+                            <img class="vehicle-source-img" src="{{sourceVehicle.img}}" width="20" height="20" alt=""/>
+                        {{/if}}
+                        {{#if sourceVehicle.canOpen}}
+                            <a class="vehicle-source-open" title="{{localize 'CPRVEHICLES.Actions.OpenSourceVehicle'}}">
+                                {{sourceVehicle.name}}
+                            </a>
+                        {{else if sourceVehicle.isMissing}}
+                            <span class="vehicle-source-name is-missing">
+                                {{localize "CPRVEHICLES.Fields.VehicleSourceMissing"}}
+                            </span>
+                        {{else}}
+                            <span class="vehicle-source-name">{{sourceVehicle.name}}</span>
+                        {{/if}}
+                        {{#if editable}}
+                            <a class="vehicle-source-unlink" title="{{localize 'CPRVEHICLES.Actions.UnlinkVehicle'}}">
+                                <i class="fas fa-unlink"></i>
+                            </a>
+                        {{/if}}
+                    </div>
+                {{else}}
+                    <span class="vehicle-source-placeholder">
+                        <i class="fas fa-car"></i> {{localize "CPRVEHICLES.Fields.VehicleSourceEmpty"}}
+                    </span>
+                {{/if}}
             </div>
-            {{#if editable}}
-                <button type="button" class="configure-from-item">
-                    <i class="fas fa-wrench"></i> {{localize "CPRVEHICLES.Actions.ConfigureFromItem"}}
-                </button>
-            {{/if}}
         </div>
     </section>
 
@@ -63,6 +80,48 @@
             <input type="text" name="system.speedNarrative" value="{{system.speedNarrative}}"
                    {{#unless editable}}disabled{{/unless}} />
         </div>
+    </section>
+
+    <section class="vehicle-items vehicle-passengers">
+        <div class="items-header">
+            <h3>{{localize "CPRVEHICLES.Fields.Passengers"}}</h3>
+            <div class="passengers-header-controls">
+                <span class="passengers-seats-counter {{#if isOverSeatCapacity}}is-over-capacity{{/if}}"
+                      title="{{localize 'CPRVEHICLES.Fields.SeatsOccupied'}}">
+                    <i class="fas fa-chair"></i> {{occupiedSeats}}/{{maxSeats}}
+                </span>
+                {{#if editable}}
+                    <a class="passenger-add" title="{{localize 'CPRVEHICLES.Actions.AddPassenger'}}">
+                        <i class="fas fa-user-plus"></i>
+                    </a>
+                {{/if}}
+            </div>
+        </div>
+        {{#if hasPassengers}}
+            {{#each passengers}}
+                <div class="item-row passenger-row {{#if this.isDemon}}passenger-demon{{/if}}"
+                     data-passenger-ref="{{this.ref}}">
+                    <img class="item-img" src="{{this.img}}" width="24" height="24" alt=""/>
+                    <a class="item-name passenger-open" data-passenger-ref="{{this.ref}}">{{this.name}}</a>
+                    <span class="passenger-badge {{#if this.isDemon}}passenger-badge--demon{{/if}}"
+                          {{#if this.isDemon}}title="{{localize 'CPRVEHICLES.Fields.DemonNoSeat'}}"{{/if}}>
+                        {{#if this.isDemon}}
+                            <i class="fas fa-microchip"></i>
+                        {{else}}
+                            <i class="fas fa-chair"></i>
+                        {{/if}}
+                        {{this.typeLabel}}
+                    </span>
+                    {{#if @root.editable}}
+                        <a class="passenger-remove" title="{{localize 'CPRVEHICLES.Actions.RemovePassenger'}}">
+                            <i class="fas fa-eject"></i>
+                        </a>
+                    {{/if}}
+                </div>
+            {{/each}}
+        {{else}}
+            <p class="items-empty">{{localize "CPRVEHICLES.Fields.PassengersEmpty"}}</p>
+        {{/if}}
     </section>
 
     <section class="vehicle-items">
