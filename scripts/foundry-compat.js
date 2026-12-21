@@ -80,14 +80,16 @@ export async function waitDialogCompat({title, content, buttons, defaultAction} 
     const f = getFoundry();
     const DialogV2 = f?.applications?.api?.DialogV2;
     if (typeof DialogV2?.wait === "function") {
+        const RESULT_TAG = Symbol("waitDialogCompatResult");
         const v2Buttons = buttons.map((button) => ({
             action: button.action,
             label: button.label,
             ...(button.icon ? {icon: button.icon} : {}),
             default: button.default ?? button.action === defaultAction,
-            callback: (_event, buttonEl, dialog) => {
+            callback: async (_event, buttonEl, dialog) => {
                 const root = buttonEl?.form ?? dialog?.element ?? dialog ?? null;
-                return button.callback ? button.callback(root) : button.action;
+                const value = button.callback ? await button.callback(root) : button.action;
+                return {[RESULT_TAG]: true, value};
             },
         }));
 
@@ -97,6 +99,9 @@ export async function waitDialogCompat({title, content, buttons, defaultAction} 
             buttons: v2Buttons,
             rejectClose: false,
         });
+        if (result && typeof result === "object" && result[RESULT_TAG]) {
+            return result.value ?? null;
+        }
         return result ?? null;
     }
 
@@ -135,6 +140,19 @@ export async function waitDialogCompat({title, content, buttons, defaultAction} 
 
 export function getItemCompendiumSource(item) {
     return item?._stats?.compendiumSource ?? item?.flags?.core?.sourceId ?? null;
+}
+
+export async function fromUuidCompat(uuid) {
+    if (typeof uuid !== "string" || !uuid.trim()) return null;
+    const resolver =
+        getFoundry()?.utils?.fromUuid ??
+        (typeof fromUuid === "function" ? fromUuid : null);
+    if (typeof resolver !== "function") return null;
+    try {
+        return (await resolver(uuid)) ?? null;
+    } catch (_err) {
+        return null;
+    }
 }
 
 const VEHICLE_ACTOR_PROXY = Symbol("cyberpunk-red-vehicles.actorProxy");

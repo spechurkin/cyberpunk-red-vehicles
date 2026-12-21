@@ -6,6 +6,7 @@ import vm from "node:vm";
 import {
     confirmDialogCompat,
     enrichHTMLCompat,
+    fromUuidCompat,
     getActorsCollection,
     getBaseActorSheetClass,
     getItemCompendiumSource,
@@ -207,6 +208,35 @@ test("DialogV2 confirm and wait handle confirmation, form data, and dismissal", 
     assert.equal(captured[1][1].buttons[0].default, true);
 });
 
+test("DialogV2 wait preserves null callback results instead of falling back to button action", async () => {
+    await withGlobals({
+        foundry: {
+            applications: {
+                api: {
+                    DialogV2: {
+                        async wait(opts) {
+                            const cancelBtn = opts.buttons[1];
+                            // Mirrors Foundry DialogV2._onSubmit: (await callback()) ?? button.action
+                            return (await cancelBtn.callback({}, {}, {})) ?? cancelBtn.action;
+                        },
+                    },
+                },
+            },
+        },
+    }, async () => {
+        const result = await waitDialogCompat({
+            title: "Choose Shooter",
+            content: "<div></div>",
+            defaultAction: "confirm",
+            buttons: [
+                {action: "confirm", label: "Select", callback: () => ({id: "a1"})},
+                {action: "cancel", label: "Cancel", callback: () => null},
+            ],
+        });
+        assert.equal(result, null);
+    });
+});
+
 test("legacy Dialog fallback wraps icons and handles close without double-resolving", async () => {
     let lastConfig;
     class LegacyDialog {
@@ -263,6 +293,35 @@ test("extracts compendium source from v13 _stats with fallback to v12 core.sourc
         "Compendium.cyberpunk-red-core.core_upgrades.Item.2"
     );
     assert.equal(getItemCompendiumSource({}), null);
+});
+
+test("fromUuidCompat prefers v13 foundry.utils.fromUuid, falls back to global, and swallows errors", async () => {
+    await withGlobals({
+        foundry: {utils: {fromUuid: async (uuid) => ({source: "v13", uuid})}},
+        fromUuid: async (uuid) => ({source: "v12", uuid}),
+    }, async () => {
+        assert.deepEqual(await fromUuidCompat("Item.1"), {source: "v13", uuid: "Item.1"});
+        assert.equal(await fromUuidCompat(""), null);
+    });
+
+    await withGlobals({
+        foundry: {},
+        fromUuid: async (uuid) => ({source: "v12", uuid}),
+    }, async () => {
+        assert.deepEqual(await fromUuidCompat("Item.2"), {source: "v12", uuid: "Item.2"});
+    });
+
+    await withGlobals({
+        foundry: {
+            utils: {
+                fromUuid: async () => {
+                    throw new Error("missing pack");
+                },
+            },
+        },
+    }, async () => {
+        assert.equal(await fromUuidCompat("Compendium.bad.Item.1"), null);
+    });
 });
 
 test("vehicle actor proxy survives CPR overwriting CONFIG.Actor.documentClass later in init", () => {
