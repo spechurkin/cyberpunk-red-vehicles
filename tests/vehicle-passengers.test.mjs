@@ -141,8 +141,9 @@ test("orders seated passengers before demons and restricts attack candidates to 
 });
 
 test("resolves attack selection mode for GM and players", () => {
-    const pc = makeActor({id: "pc1", type: "character"});
-    const demon = makeActor({id: "d1", type: "demon"});
+    const pc1 = makeActor({id: "pc1", type: "character", name: "Solo"});
+    const pc2 = makeActor({id: "pc2", type: "character", name: "Nomad"});
+    const demon = makeActor({id: "d1", type: "demon", name: "Imp"});
 
     assert.deepEqual(resolveAttackActorSelection([], {isGM: true}), {
         mode: "none",
@@ -156,15 +157,21 @@ test("resolves attack selection mode for GM and players", () => {
         candidates: [demon],
     });
 
-    assert.deepEqual(resolveAttackActorSelection([pc], {isGM: false}), {
+    assert.deepEqual(resolveAttackActorSelection([pc1], {isGM: false}), {
         mode: "auto",
-        actor: pc,
-        candidates: [pc],
+        actor: pc1,
+        candidates: [pc1],
     });
 
-    assert.deepEqual(resolveAttackActorSelection([pc, demon], {isGM: false}), {
+    assert.deepEqual(resolveAttackActorSelection([pc1, pc2], {isGM: false}), {
         mode: "prompt",
         actor: null,
-        candidates: [pc, demon],
+        candidates: [pc1, pc2],
+    });
+
+    assert.deepEqual(resolveAttackActorSelection([pc1, demon], {isGM: false}), {
+        mode: "prompt",
+        actor: null,
+        candidates: [pc1, demon],
     });
 });

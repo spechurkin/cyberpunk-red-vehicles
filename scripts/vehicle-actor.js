@@ -603,11 +603,13 @@ export default class CPRVehicleActor extends CPRActor {
         if (candidates.length === 0) return null;
 
         const escape = Handlebars.escapeExpression;
+        const defaultRef = getPassengerActorRef(game.user?.character);
         const options = candidates
             .map((actor) => {
                 const ref = getPassengerActorRef(actor);
                 const typeLabel = game.i18n.localize(`TYPES.Actor.${actor.type}`);
-                return `<option value="${escape(ref)}">${escape(actor.name)} (${escape(typeLabel)})</option>`;
+                const selected = ref && ref === defaultRef ? " selected" : "";
+                return `<option value="${escape(ref)}"${selected}>${escape(actor.name)} (${escape(typeLabel)})</option>`;
             })
             .join("");
         const content = `
