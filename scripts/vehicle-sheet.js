@@ -1,11 +1,17 @@
 import {hasVehicleBaseStatField} from "./vehicle-upgrade-stats.mjs";
 import {
+    hasVehicleSourcePreset,
+    isVehicleSourceItem,
+    resolveSourceVehicleDisplay,
+} from "./vehicle-config.js";
+import {getPassengerActorRef, isPassengerActorType} from "./vehicle-passengers.js";
+import {
     confirmDialogCompat,
     enrichHTMLCompat,
+    fromUuidCompat,
     getBaseActorSheetClass,
     openFilePickerCompat,
     openImagePopoutCompat,
-    renderTemplateCompat,
     waitDialogCompat,
 } from "./foundry-compat.js";
 
@@ -31,11 +37,6 @@ export default class CPRVehicleSheet extends BaseActorSheet {
         context.sdpPercent = system.sdp.max > 0
             ? Math.round((system.sdp.value / system.sdp.max) * 100)
             : 0;
-        context.vehicleTypeChoices = {
-            land: game.i18n.localize("CPRVEHICLES.VehicleType.Land"),
-            air: game.i18n.localize("CPRVEHICLES.VehicleType.Air"),
-            sea: game.i18n.localize("CPRVEHICLES.VehicleType.Sea"),
-        };
         context.installedVehicleUpgrades = [];
         context.storedItemsByType = {};
         context.mountedWeapons = [];
@@ -43,6 +44,13 @@ export default class CPRVehicleSheet extends BaseActorSheet {
         const weaponBuckets = this.actor.getVehicleWeaponsForSheet();
         context.mountedWeapons = weaponBuckets.mounted;
         const mountedWeaponIds = new Set(context.mountedWeapons.map((weapon) => weapon.id));
+
+        const passengerData = this.actor.getPassengersForSheet();
+        context.passengers = passengerData.passengers;
+        context.hasPassengers = passengerData.hasPassengers;
+        context.occupiedSeats = passengerData.occupiedSeats;
+        context.maxSeats = passengerData.maxSeats;
+        context.isOverSeatCapacity = passengerData.isOverSeatCapacity;
 
         for (const item of this.actor.items) {
             if (item.type === "weapon" && mountedWeaponIds.has(item.id)) continue;
@@ -84,7 +92,20 @@ export default class CPRVehicleSheet extends BaseActorSheet {
         context.hasStoredItems = Object.keys(context.storedItemsByType).length > 0;
         context.hasMountedWeapons = context.mountedWeapons.length > 0;
         context.editable = this.isEditable;
-        context.sourceItemUuid = this.actor.getFlag("cyberpunk-red-vehicles", "sourceItemUuid") || null;
+        const sourceItemUuid =
+            this.actor.getFlag(CPRVehicleSheet.MODULE_ID, "sourceItemUuid") || null;
+        const sourceItemName =
+            this.actor.getFlag(CPRVehicleSheet.MODULE_ID, "sourceItemName") || null;
+        const sourceItemImg =
+            this.actor.getFlag(CPRVehicleSheet.MODULE_ID, "sourceItemImg") || null;
+        const sourceItem = sourceItemUuid ? await fromUuidCompat(sourceItemUuid) : null;
+        context.sourceItemUuid = sourceItemUuid;
+        context.sourceVehicle = resolveSourceVehicleDisplay({
+            sourceItem,
+            sourceItemUuid,
+            sourceItemName,
+            sourceItemImg,
+        });
         context.enrichedNotes = await enrichHTMLCompat(system.notes, {async: true});
         return context;
     }
@@ -99,8 +120,37 @@ export default class CPRVehicleSheet extends BaseActorSheet {
 
     activateListeners(html) {
         super.activateListeners(html);
-        if (!this.isEditable) return;
         if (!html?.jquery) html = $(html);
+
+        html.find(".vehicle-source-open").click(async () => {
+            const uuid = this.actor.getFlag(CPRVehicleSheet.MODULE_ID, "sourceItemUuid");
+            if (!uuid) return;
+            const sourceItem = await fromUuidCompat(uuid);
+            if (sourceItem?.sheet) {
+                sourceItem.sheet.render(true);
+            }
+        });
+
+        html.find(".passenger-open").click((ev) => {
+            const ref =
+                ev.currentTarget.dataset.passengerRef ??
+                ev.currentTarget.closest("[data-passenger-ref]")?.dataset.passengerRef;
+            if (!ref) return;
+            const entry = this.actor.getPassengerEntries().find((p) => p.ref === ref);
+            if (entry?.actor?.sheet) {
+                entry.actor.sheet.render(true);
+            }
+        });
+
+        if (!this.isEditable) return;
+
+        html.find(".passenger-add").click(() => this._promptAddPassenger());
+
+        html.find(".passenger-remove").click(async (ev) => {
+            const ref = ev.currentTarget.closest("[data-passenger-ref]")?.dataset.passengerRef;
+            if (!ref) return;
+            await this.actor.removeVehiclePassenger(ref);
+        });
 
         html.find(".item-edit").click((ev) => {
             const itemId = ev.currentTarget.closest("[data-item-id]").dataset.itemId;
@@ -136,7 +186,25 @@ export default class CPRVehicleSheet extends BaseActorSheet {
             });
         });
 
-        html.find(".configure-from-item").click(() => this._configureFromItem());
+        html.find(".vehicle-source-unlink").click(async () => {
+            await this.actor.unlinkSourceVehicleItem();
+            ui.notifications.info(game.i18n.localize("CPRVEHICLES.Notifications.Unlinked"));
+        });
+
+        const sourceSlot = html.find(".vehicle-source-slot")[0];
+        if (sourceSlot) {
+            sourceSlot.addEventListener("dragover", (ev) => {
+                ev.preventDefault();
+                sourceSlot.classList.add("is-drag-over");
+            });
+            sourceSlot.addEventListener("dragleave", (ev) => {
+                if (ev.relatedTarget && sourceSlot.contains(ev.relatedTarget)) return;
+                sourceSlot.classList.remove("is-drag-over");
+            });
+            sourceSlot.addEventListener("drop", () => {
+                sourceSlot.classList.remove("is-drag-over");
+            });
+        }
 
         html.find(".item-toggle-install").click(async (ev) => {
             const row = ev.currentTarget.closest("[data-item-id]");
@@ -215,6 +283,7 @@ export default class CPRVehicleSheet extends BaseActorSheet {
             alreadyInstalled: "CPRVEHICLES.Notifications.WeaponAlreadyInstalled",
             notInstalled: "CPRVEHICLES.Notifications.WeaponNotInstalled",
             actionNotSupported: "CPRVEHICLES.Notifications.WeaponActionNotSupported",
+            noEligiblePassengers: "CPRVEHICLES.Notifications.NoEligiblePassengers",
             actorSelectionCancelled: "CPRVEHICLES.Notifications.ActorSelectionCancelled",
             rollUnavailable: "CPRVEHICLES.Notifications.RollUnavailable",
             damageNotAvailableForSuppressive: "CPRVEHICLES.Notifications.DamageUnavailableSuppressive",
@@ -226,95 +295,117 @@ export default class CPRVehicleSheet extends BaseActorSheet {
         ui.notifications.warn(game.i18n.localize(key));
     }
 
-    async _onDropItem(event, data) {
-        const item = await Item.implementation.fromDropData(data);
-        if (!item) return false;
-        if (item.type === "itemUpgrade" && item.system.type !== "vehicle") {
-            ui.notifications.warn(game.i18n.localize("CPRVEHICLES.Notifications.OnlyVehicleUpgrades"));
-            return false;
-        }
-        return super._onDropItem(event, data);
+    _notifyVehiclePassengerResult(result) {
+        if (!result || result.ok !== false) return;
+
+        const keyMap = {
+            unsupportedActorType: "CPRVEHICLES.Notifications.PassengerUnsupportedType",
+            compendiumActorNotAllowed: "CPRVEHICLES.Notifications.PassengerCompendiumNotAllowed",
+            alreadyPassenger: "CPRVEHICLES.Notifications.PassengerAlreadyAdded",
+            noAvailableSeats: "CPRVEHICLES.Notifications.NoAvailableSeats",
+        };
+
+        const key = keyMap[result.reason];
+        if (!key) return;
+        ui.notifications.warn(game.i18n.localize(key));
     }
 
-    async _configureFromItem() {
-        const vehicleItems = game.items.filter((i) => i.type === "vehicle");
-        if (vehicleItems.length === 0) {
-            ui.notifications.warn(game.i18n.localize("CPRVEHICLES.Notifications.NoVehicleItems"));
+    async _promptAddPassenger() {
+        const currentRefs = new Set(this.actor.getPassengerEntries().map((entry) => entry.ref));
+        const candidates = game.actors
+            .filter((actor) => isPassengerActorType(actor.type))
+            .filter((actor) => game.user?.isGM || actor.testUserPermission(game.user, "OBSERVER"))
+            .filter((actor) => !currentRefs.has(getPassengerActorRef(actor)))
+            .sort((a, b) => a.name.localeCompare(b.name));
+
+        if (candidates.length === 0) {
+            ui.notifications.warn(
+                game.i18n.localize("CPRVEHICLES.Notifications.NoAvailablePassengersToAdd")
+            );
             return;
         }
 
-        const templatePath = "modules/cyberpunk-red-vehicles/templates/configure-from-item.hbs";
-        const html = await renderTemplateCompat(templatePath, {
-            vehicles: vehicleItems.map((v) => ({uuid: v.uuid, name: v.name})),
-            currentUuid: this.actor.getFlag("cyberpunk-red-vehicles", "sourceItemUuid") || "",
-        });
+        const escape = Handlebars.escapeExpression;
+        const options = candidates
+            .map((actor) => {
+                const ref = getPassengerActorRef(actor);
+                const typeLabel = game.i18n.localize(`TYPES.Actor.${actor.type}`);
+                return `<option value="${escape(ref)}">${escape(actor.name)} (${escape(typeLabel)})</option>`;
+            })
+            .join("");
 
-        const choice = await waitDialogCompat({
-            title: game.i18n.localize("CPRVEHICLES.Dialog.ConfigureFromItem.Title"),
-            content: html,
-            defaultAction: "apply",
+        const content = `
+      <div class="cyberpunk-red-vehicles configure-dialog">
+        <div class="form-group">
+          <label>${game.i18n.localize("CPRVEHICLES.Dialog.AddPassenger.Label")}</label>
+          <select name="passengerRef">${options}</select>
+        </div>
+      </div>
+    `;
+
+        const selectedRef = await waitDialogCompat({
+            title: game.i18n.localize("CPRVEHICLES.Dialog.AddPassenger.Title"),
+            content,
+            defaultAction: "confirm",
             buttons: [
                 {
-                    action: "apply",
-                    icon: "fas fa-check",
-                    label: game.i18n.localize("CPRVEHICLES.Dialog.ConfigureFromItem.Apply"),
+                    action: "confirm",
+                    icon: "fas fa-user-plus",
+                    label: game.i18n.localize("CPRVEHICLES.Dialog.AddPassenger.Confirm"),
                     default: true,
-                    callback: (root) => ({
-                        action: "apply",
-                        uuid: root?.querySelector("select[name='vehicleItemUuid']")?.value || "",
-                    }),
-                },
-                {
-                    action: "unlink",
-                    icon: "fas fa-unlink",
-                    label: game.i18n.localize("CPRVEHICLES.Dialog.ConfigureFromItem.Unlink"),
-                    callback: () => ({action: "unlink"}),
+                    callback: (root) =>
+                        root?.querySelector("select[name='passengerRef']")?.value || null,
                 },
                 {
                     action: "cancel",
                     icon: "fas fa-times",
-                    label: game.i18n.localize("CPRVEHICLES.Dialog.ConfigureFromItem.Cancel"),
+                    label: game.i18n.localize("CPRVEHICLES.Dialog.AddPassenger.Cancel"),
                     callback: () => null,
                 },
             ],
         });
 
-        if (!choice) return;
+        if (!selectedRef) return;
+        const result = await this.actor.addVehiclePassenger(selectedRef);
+        this._notifyVehiclePassengerResult(result);
+    }
 
-        if (choice.action === "unlink") {
-            await this.actor.unsetFlag("cyberpunk-red-vehicles", "sourceItemUuid");
-            ui.notifications.info(game.i18n.localize("CPRVEHICLES.Notifications.Unlinked"));
-            return;
+    async _onDropActor(_event, data) {
+        if (!this.isEditable) return false;
+        const actor = await Actor.implementation.fromDropData(data);
+        if (!actor) return false;
+
+        const result = await this.actor.addVehiclePassenger(actor);
+        this._notifyVehiclePassengerResult(result);
+        return result.ok;
+    }
+
+    async _onDropItem(event, data) {
+        if (!this.isEditable) return false;
+        const item = await Item.implementation.fromDropData(data);
+        if (!item) return false;
+        if (isVehicleSourceItem(item)) {
+            if (hasVehicleSourcePreset(this.actor, CPRVehicleSheet.MODULE_ID)) {
+                const confirmed = await confirmDialogCompat({
+                    title: game.i18n.localize("CPRVEHICLES.Dialog.ReplaceVehicle.Title"),
+                    content: `<p>${game.i18n.format("CPRVEHICLES.Dialog.ReplaceVehicle.Content", {
+                        name: Handlebars.escapeExpression(item.name),
+                    })}</p>`,
+                });
+                if (!confirmed) return false;
+            }
+            const result = await this.actor.configureFromVehicleItem(item);
+            if (result?.ok) {
+                ui.notifications.info(
+                    game.i18n.format("CPRVEHICLES.Notifications.ConfiguredFromItem", {name: item.name})
+                );
+            }
+            return result?.ok ?? false;
         }
-
-        if (choice.action === "apply" && choice.uuid) {
-            const item = await fromUuid(choice.uuid);
-            if (!item) return;
-
-            await this.actor.update({
-                name: item.name,
-                img: item.img,
-                "prototypeToken.texture.src": item.img,
-                "system.sdp.value": item.system.sdp,
-                "system.sdp.max": item.system.sdp,
-                "system.sp.value": 0,
-                "system.sp.max": 0,
-                "system.seats": item.system.seats,
-                "system.speedCombat": item.system.speedCombat,
-                "system.speedNarrative": item.system.speedNarrative,
-                "system.notes": item.system.description?.value ?? "",
-            });
-            await this.actor.setVehicleBaseStats({
-                sdpMax: item.system.sdp,
-                spMax: 0,
-                seats: item.system.seats,
-                speedCombat: item.system.speedCombat,
-            });
-            await this.actor.setFlag("cyberpunk-red-vehicles", "sourceItemUuid", choice.uuid);
-            await this.actor.recalculateVehicleUpgrades();
-            ui.notifications.info(
-                game.i18n.format("CPRVEHICLES.Notifications.ConfiguredFromItem", {name: item.name})
-            );
+        if (item.type === "itemUpgrade" && item.system?.type !== "vehicle") {
+            ui.notifications.warn(game.i18n.localize("CPRVEHICLES.Notifications.OnlyVehicleUpgrades"));
+            return false;
         }
+        return super._onDropItem(event, data);
     }
 }

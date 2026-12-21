@@ -1,12 +1,31 @@
 import CPRChat from "../../../systems/cyberpunk-red-core/modules/chat/cpr-chat.js";
 import CPRActor from "../../../systems/cyberpunk-red-core/modules/actor/cpr-actor.js";
 import {
+    configureDemonAttackRoll,
+    createAttackRollActorAdapter,
     deriveWeaponMountLabel,
+    getDemonCombatNumber,
     getVehicleWeaponState,
     isVehicleWeaponItem,
     partitionVehicleWeapons,
+    resolveAttackSkillForActor,
 } from "./vehicle-weapon-handling.js";
+import {
+    addPassengerRef,
+    countOccupiedSeats,
+    getEligibleAttackPassengers,
+    getPassengerActorRef,
+    isPassengerActorType,
+    orderPassengerEntries,
+    removePassengerRef,
+    resolveAttackActorSelection,
+    resolvePassengerEntries,
+} from "./vehicle-passengers.js";
 import {computeVehicleBaseStatsFromCurrent} from "./vehicle-upgrade-stats.mjs";
+import {
+    buildUnlinkSourceVehicleUpdate,
+    buildVehicleConfigFromItem,
+} from "./vehicle-config.js";
 import {
     getItemCompendiumSource,
     renderTemplateCompat,
@@ -215,6 +234,22 @@ export default class CPRVehicleActor extends CPRActor {
         await this.setVehicleBaseStats(
             this._computeBaseStatsFromCurrentWithUpgrades(installedUpgrades)
         );
+    }
+
+    async configureFromVehicleItem(item) {
+        const config = buildVehicleConfigFromItem(item, MODULE_ID);
+        if (!config) {
+            return {ok: false, reason: "unsupportedVehicleItem"};
+        }
+
+        await this.update(config.updateData);
+        await this.recalculateVehicleUpgrades();
+        return {ok: true, name: item.name};
+    }
+
+    async unlinkSourceVehicleItem() {
+        await this.update(buildUnlinkSourceVehicleUpdate(MODULE_ID));
+        return {ok: true};
     }
 
     async setVehicleUpgradeInstalled(itemId, installed) {
@@ -473,25 +508,113 @@ export default class CPRVehicleActor extends CPRActor {
         return {ok: false, reason: "actionNotSupported"};
     }
 
-    _getSelectableAttackActors() {
-        return game.actors
-            .filter((actor) => actor.testUserPermission(game.user, "OWNER"))
-            .filter((actor) => ["character", "mook"].includes(actor.type));
+    _resolvePassengerActor(ref) {
+        if (typeof ref !== "string" || !ref.trim()) return null;
+
+        let actor = null;
+        if (typeof fromUuidSync === "function") {
+            try {
+                actor = fromUuidSync(ref);
+            } catch (_err) {
+                actor = null;
+            }
+        }
+        if (!actor) {
+            actor = game.actors?.get(ref) ?? null;
+        }
+        if (!actor || actor.documentName !== "Actor" || actor.pack) return null;
+        return actor;
     }
 
-    async _promptAttackActorSelection() {
-        const candidates = this._getSelectableAttackActors();
+    getPassengerEntries() {
+        return resolvePassengerEntries(this.system.passengers, (ref) =>
+            this._resolvePassengerActor(ref)
+        );
+    }
+
+    getPassengersForSheet() {
+        const entries = orderPassengerEntries(this.getPassengerEntries());
+        const occupiedSeats = countOccupiedSeats(entries);
+        const maxSeats = Math.max(0, Number(this.system.seats ?? 0));
+
+        const passengers = entries.map((entry) => ({
+            ref: entry.ref,
+            id: entry.actor.id,
+            uuid: entry.actor.uuid,
+            name: entry.actor.name,
+            img: entry.actor.img,
+            type: entry.actor.type,
+            typeLabel: game.i18n.localize(`TYPES.Actor.${entry.actor.type}`),
+            occupiesSeat: entry.occupiesSeat,
+            isDemon: entry.isDemon,
+            combatNumber: entry.isDemon ? getDemonCombatNumber(entry.actor) : null,
+        }));
+
+        return {
+            passengers,
+            occupiedSeats,
+            maxSeats,
+            isOverSeatCapacity: occupiedSeats > maxSeats,
+            hasPassengers: passengers.length > 0,
+        };
+    }
+
+    async addVehiclePassenger(actorOrRef) {
+        const actor =
+            typeof actorOrRef === "string"
+                ? this._resolvePassengerActor(actorOrRef)
+                : actorOrRef;
+        const result = addPassengerRef(
+            this.system.passengers,
+            actor,
+            this.system.seats,
+            (ref) => this._resolvePassengerActor(ref)
+        );
+        if (!result.ok) return result;
+
+        await this.update({"system.passengers": result.passengers});
+        return {ok: true};
+    }
+
+    async removeVehiclePassenger(targetRef) {
+        const result = removePassengerRef(
+            this.system.passengers,
+            targetRef,
+            (ref) => this._resolvePassengerActor(ref)
+        );
+        if (result.changed) {
+            await this.update({"system.passengers": result.passengers});
+        }
+        return {ok: true, removed: result.removed};
+    }
+
+    _isSelectableAttackActor(actor) {
+        return isPassengerActorType(actor?.type);
+    }
+
+    _getSelectableAttackActors() {
+        const entries = orderPassengerEntries(this.getPassengerEntries());
+        return getEligibleAttackPassengers(entries, {
+            canUseActor: (actor) => actor.testUserPermission(game.user, "OWNER"),
+        });
+    }
+
+    async _promptAttackActorSelection(candidates = this._getSelectableAttackActors()) {
         if (candidates.length === 0) return null;
 
         const escape = Handlebars.escapeExpression;
         const options = candidates
-            .map((actor) => `<option value="${escape(actor.id)}">${escape(actor.name)}</option>`)
+            .map((actor) => {
+                const ref = getPassengerActorRef(actor);
+                const typeLabel = game.i18n.localize(`TYPES.Actor.${actor.type}`);
+                return `<option value="${escape(ref)}">${escape(actor.name)} (${escape(typeLabel)})</option>`;
+            })
             .join("");
         const content = `
       <div class="cyberpunk-red-vehicles configure-dialog">
         <div class="form-group">
           <label>${game.i18n.localize("CPRVEHICLES.Dialog.ActorPicker.Label")}</label>
-          <select name="actorId">${options}</select>
+          <select name="actorRef">${options}</select>
         </div>
       </div>
     `;
@@ -506,8 +629,11 @@ export default class CPRVehicleActor extends CPRActor {
                     label: game.i18n.localize("CPRVEHICLES.Dialog.ActorPicker.Confirm"),
                     default: true,
                     callback: (root) => {
-                        const actorId = root?.querySelector("select[name='actorId']")?.value;
-                        return game.actors.get(actorId) ?? null;
+                        const selectedRef = root?.querySelector("select[name='actorRef']")?.value;
+                        return (
+                            candidates.find((actor) => getPassengerActorRef(actor) === selectedRef) ??
+                            null
+                        );
                     },
                 },
                 {
@@ -520,8 +646,22 @@ export default class CPRVehicleActor extends CPRActor {
     }
 
     async _resolveVehicleAttackActor() {
-        if (game.user.character) return game.user.character;
-        return this._promptAttackActorSelection();
+        const candidates = this._getSelectableAttackActors();
+        const selection = resolveAttackActorSelection(candidates, {
+            isGM: Boolean(game.user?.isGM),
+        });
+
+        if (selection.mode === "none") {
+            return {actor: null, reason: "noEligiblePassengers"};
+        }
+        if (selection.mode === "auto") {
+            return {actor: selection.actor, reason: null};
+        }
+
+        const picked = await this._promptAttackActorSelection(selection.candidates);
+        return picked
+            ? {actor: picked, reason: null}
+            : {actor: null, reason: "actorSelectionCancelled"};
     }
 
     async _rollAndSendToChat(cprRoll, actorForCard, item, event, entityActor = this) {
@@ -547,16 +687,24 @@ export default class CPRVehicleActor extends CPRActor {
         const weapon = this._getMountedWeaponItem(itemId);
         if (!weapon) return {ok: false, reason: "notInstalled"};
 
-        const attackActor = await this._resolveVehicleAttackActor();
-        if (!attackActor) return {ok: false, reason: "actorSelectionCancelled"};
+        const {actor: attackActor, reason} = await this._resolveVehicleAttackActor();
+        if (!attackActor) return {ok: false, reason: reason ?? "actorSelectionCancelled"};
 
         const fireMode = this._getWeaponFireMode(itemId);
-        const cprRoll = weapon.createRoll(fireMode, attackActor);
+        const localize = (key) => game.i18n.localize(key);
+        const resolvedSkill = resolveAttackSkillForActor(weapon, attackActor, fireMode, {
+            skillList: CONFIG?.CPR?.skillList,
+            localize,
+        });
+        const rollActor = createAttackRollActorAdapter(attackActor, resolvedSkill);
+        const cprRoll = weapon.createRoll(fireMode, rollActor);
         if (!cprRoll) return {ok: false, reason: "rollUnavailable"};
+
+        configureDemonAttackRoll(cprRoll, attackActor, {localize});
 
         return this._rollAndSendToChat(
             cprRoll,
-            attackActor,
+            rollActor,
             weapon,
             eventContext.event,
             this

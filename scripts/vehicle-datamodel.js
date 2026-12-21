@@ -1,4 +1,4 @@
-const {SchemaField, NumberField, StringField, HTMLField} = foundry.data.fields;
+const {ArrayField, SchemaField, NumberField, StringField, HTMLField} = foundry.data.fields;
 
 export default class VehicleDataModel extends foundry.abstract.TypeDataModel {
     static defineSchema() {
@@ -56,9 +56,16 @@ export default class VehicleDataModel extends foundry.abstract.TypeDataModel {
             }),
             vehicleType: new StringField({
                 required: true,
-                initial: "land",
-                choices: ["land", "air", "sea"],
+                blank: true,
+                initial: "",
             }),
+            passengers: new ArrayField(
+                new StringField({
+                    required: true,
+                    blank: false,
+                }),
+                {initial: []},
+            ),
             notes: new HTMLField({
                 required: true,
                 blank: true,
