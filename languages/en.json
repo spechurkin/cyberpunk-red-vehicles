@@ -32,7 +32,7 @@
   "CPRVEHICLES.Actions.Reload": "Reload",
   "CPRVEHICLES.WeaponMount.generic": "Mount",
   "CPRVEHICLES.Dialog.ReplaceVehicle.Title": "Replace Vehicle Preset",
-  "CPRVEHICLES.Dialog.ReplaceVehicle.Content": "Replace this vehicle's configuration with {name}? This will overwrite its name, image, base stats, and notes.",
+  "CPRVEHICLES.Dialog.ReplaceVehicle.Content": "Replace this vehicle's configuration with {name}? This will overwrite its name, image, base stats, notes, and preset upgrades.",
   "CPRVEHICLES.Dialog.DeleteItem.Title": "Delete Item",
   "CPRVEHICLES.Dialog.DeleteItem.Content": "Delete {name} from this vehicle?",
   "CPRVEHICLES.Dialog.ActorPicker.Title": "Choose Shooter",

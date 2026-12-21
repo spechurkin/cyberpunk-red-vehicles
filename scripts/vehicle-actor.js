@@ -25,8 +25,10 @@ import {computeVehicleBaseStatsFromCurrent} from "./vehicle-upgrade-stats.mjs";
 import {
     buildUnlinkSourceVehicleUpdate,
     buildVehicleConfigFromItem,
+    extractVehiclePresetUpgradeData,
 } from "./vehicle-config.js";
 import {
+    fromUuidCompat,
     getItemCompendiumSource,
     renderTemplateCompat,
     waitDialogCompat,
@@ -41,6 +43,7 @@ const DEFAULT_VEHICLE_IMG = "systems/cyberpunk-red-core/icons/compendium/default
 const MODULE_ID = "cyberpunk-red-vehicles";
 const CORE_SYSTEM_ID = "cyberpunk-red-core";
 const INSTALLED_FLAG = "installed";
+const PRESET_UPGRADE_FLAG = "fromSourcePreset";
 const BASE_STATS_FLAG = "baseStats";
 const MIGRATION_VERSION_FLAG = "upgradeInstallStateMigrationVersion";
 const UPGRADE_INSTALL_MIGRATION_VERSION = 1;
@@ -103,6 +106,7 @@ export default class CPRVehicleActor extends CPRActor {
     _onUpdateDescendantDocuments(parent, collection, documents, changes, options, userId) {
         super._onUpdateDescendantDocuments(parent, collection, documents, changes, options, userId);
         if (collection !== "items" || userId !== game.user.id) return;
+        if (options?.cprVehiclesSkipRecalc === true) return;
         if (!documents.some((doc) => this._isVehicleUpgrade(doc))) return;
         this.recalculateVehicleUpgrades();
     }
@@ -111,16 +115,29 @@ export default class CPRVehicleActor extends CPRActor {
         super._onCreateDescendantDocuments(parent, collection, documents, data, options, userId);
         if (collection !== "items" || userId !== game.user.id) return;
 
+        const preserveInstallState = options?.cprVehiclesPreserveInstallState === true;
+        const skipRecalc = options?.cprVehiclesSkipRecalc === true;
+
         const itemUpdates = [];
         for (const item of documents) {
             if (!this._isVehicleUpgrade(item)) continue;
+            if (
+                preserveInstallState &&
+                typeof item.getFlag(MODULE_ID, INSTALLED_FLAG) === "boolean"
+            ) {
+                continue;
+            }
             itemUpdates.push({
                 _id: item.id,
                 [`flags.${MODULE_ID}.${INSTALLED_FLAG}`]: false,
             });
         }
 
-        const recalculate = () => this.recalculateVehicleUpgrades();
+        const recalculate = () => {
+            if (!skipRecalc) {
+                return this.recalculateVehicleUpgrades();
+            }
+        };
         if (itemUpdates.length > 0) {
             this.updateEmbeddedDocuments("Item", itemUpdates).then(recalculate);
         } else {
@@ -131,6 +148,7 @@ export default class CPRVehicleActor extends CPRActor {
     _onDeleteDescendantDocuments(parent, collection, documents, ids, options, userId) {
         super._onDeleteDescendantDocuments(parent, collection, documents, ids, options, userId);
         if (collection !== "items" || userId !== game.user.id) return;
+        if (options?.cprVehiclesSkipRecalc === true) return;
         this.recalculateVehicleUpgrades();
     }
 
@@ -242,13 +260,50 @@ export default class CPRVehicleActor extends CPRActor {
             return {ok: false, reason: "unsupportedVehicleItem"};
         }
 
+        const presetUpgrades = await extractVehiclePresetUpgradeData(item, MODULE_ID, {
+            coreSystemId: CORE_SYSTEM_ID,
+            worldItems: game.items,
+            resolveUuid: fromUuidCompat,
+        });
+
+        const previousPresetUpgradeIds = this.items
+            .filter((owned) => owned.getFlag(MODULE_ID, PRESET_UPGRADE_FLAG) === true)
+            .map((owned) => owned.id);
+
         await this.update(config.updateData);
+
+        if (previousPresetUpgradeIds.length > 0) {
+            await this.deleteEmbeddedDocuments("Item", previousPresetUpgradeIds, {
+                deleteInstalled: false,
+                cprVehiclesSkipRecalc: true,
+            });
+        }
+
+        if (presetUpgrades.length > 0) {
+            await this.createEmbeddedDocuments("Item", presetUpgrades, {
+                createInstalled: false,
+                cprVehiclesPreserveInstallState: true,
+                cprVehiclesSkipRecalc: true,
+            });
+        }
+
         await this.recalculateVehicleUpgrades();
-        return {ok: true, name: item.name};
+        return {ok: true, name: item.name, importedUpgrades: presetUpgrades.length};
     }
 
     async unlinkSourceVehicleItem() {
         await this.update(buildUnlinkSourceVehicleUpdate(MODULE_ID));
+        const presetUpgradeUpdates = this.items
+            .filter((owned) => owned.getFlag(MODULE_ID, PRESET_UPGRADE_FLAG) === true)
+            .map((owned) => ({
+                _id: owned.id,
+                [`flags.${MODULE_ID}.-=${PRESET_UPGRADE_FLAG}`]: null,
+            }));
+        if (presetUpgradeUpdates.length > 0) {
+            await this.updateEmbeddedDocuments("Item", presetUpgradeUpdates, {
+                cprVehiclesSkipRecalc: true,
+            });
+        }
         return {ok: true};
     }
 

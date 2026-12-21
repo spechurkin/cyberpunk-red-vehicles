@@ -15,8 +15,172 @@ function toPositiveInt(value, fallback = 1) {
     return Number.isFinite(parsed) ? Math.max(1, Math.trunc(parsed)) : fallback;
 }
 
+const DEFAULT_CORE_SYSTEM_ID = "cyberpunk-red-core";
+
 export function isVehicleSourceItem(item) {
     return item?.type === "vehicle";
+}
+
+export function isVehicleUpgradeItem(item) {
+    return item?.type === "itemUpgrade" && item.system?.type === "vehicle";
+}
+
+function clonePlainObject(raw) {
+    const plain = typeof raw?.toObject === "function" ? raw.toObject() : raw;
+    if (!plain || typeof plain !== "object") return null;
+    if (typeof structuredClone === "function") {
+        try {
+            return structuredClone(plain);
+        } catch (_err) {
+            // Fall back to JSON cloning if a mock object contains non-cloneable methods.
+        }
+    }
+    return JSON.parse(JSON.stringify(plain));
+}
+
+function getInstallTreeEntries(source, coreSystemId) {
+    const tree =
+        typeof source?.getFlag === "function"
+            ? source.getFlag(coreSystemId, "cprInstallTree")
+            : source?.flags?.[coreSystemId]?.cprInstallTree;
+    return Array.isArray(tree) && tree.length > 0 ? tree : null;
+}
+
+function flattenInstallTreeEntries(tree, coreSystemId, visited = new WeakSet()) {
+    const flattened = [];
+    for (const entry of tree) {
+        if (!entry || typeof entry !== "object" || visited.has(entry)) continue;
+        visited.add(entry);
+        flattened.push(entry);
+        const childTree = getInstallTreeEntries(entry, coreSystemId);
+        if (childTree) {
+            flattened.push(...flattenInstallTreeEntries(childTree, coreSystemId, visited));
+        }
+    }
+    return flattened;
+}
+
+async function resolveInstalledListEntries(item, {ownerItems = null, worldItems = null, resolveUuid = null}) {
+    const list = item?.system?.installedItems?.list;
+    if (!Array.isArray(list) || list.length === 0) return [];
+
+    const isPack = Boolean(item?.pack);
+    const resolved = [];
+
+    for (const entry of list) {
+        if (entry && typeof entry === "object") {
+            resolved.push(entry);
+            continue;
+        }
+        if (typeof entry !== "string") continue;
+        const ref = entry.trim();
+        if (!ref) continue;
+
+        let found = null;
+        if (ownerItems && typeof ownerItems.get === "function") {
+            found = ownerItems.get(ref) ?? null;
+        } else if (!isPack && worldItems && typeof worldItems.get === "function") {
+            found = worldItems.get(ref) ?? null;
+        }
+
+        if (!found && ref.includes(".") && typeof resolveUuid === "function") {
+            try {
+                found = (await resolveUuid(ref)) ?? null;
+            } catch (_err) {
+                found = null;
+            }
+        }
+
+        if (found) resolved.push(found);
+    }
+
+    return resolved;
+}
+
+function sanitizePresetUpgradeData(rawEntry, moduleId, coreSystemId) {
+    if (!isVehicleUpgradeItem(rawEntry)) return null;
+
+    const clone = clonePlainObject(rawEntry);
+    if (!isVehicleUpgradeItem(clone)) return null;
+
+    delete clone._id;
+    delete clone.folder;
+    delete clone.sort;
+    delete clone.ownership;
+
+    if (clone.flags?.[coreSystemId] && typeof clone.flags[coreSystemId] === "object") {
+        delete clone.flags[coreSystemId].cprInstallTree;
+    }
+
+    if (clone.system?.installedItems && typeof clone.system.installedItems === "object") {
+        clone.system.installedItems.list = [];
+        clone.system.installedItems.usedSlots = 0;
+    }
+
+    clone.flags = clone.flags && typeof clone.flags === "object" ? clone.flags : {};
+
+    const hasCompendiumSource =
+        Boolean(clone._stats?.compendiumSource) || Boolean(clone.flags?.core?.sourceId);
+    if (
+        !hasCompendiumSource &&
+        rawEntry.pack &&
+        typeof rawEntry.uuid === "string" &&
+        rawEntry.uuid.trim()
+    ) {
+        clone.flags.core =
+            clone.flags.core && typeof clone.flags.core === "object" ? clone.flags.core : {};
+        clone.flags.core.sourceId = rawEntry.uuid.trim();
+    }
+
+    clone.flags[moduleId] = {
+        ...(clone.flags[moduleId] && typeof clone.flags[moduleId] === "object"
+            ? clone.flags[moduleId]
+            : {}),
+        installed: true,
+        fromSourcePreset: true,
+    };
+
+    return clone;
+}
+
+export async function extractVehiclePresetUpgradeData(
+    item,
+    moduleId,
+    {coreSystemId = DEFAULT_CORE_SYSTEM_ID, worldItems = null, resolveUuid = null} = {}
+) {
+    if (!isVehicleSourceItem(item)) return [];
+
+    const ownerItems = item.actor?.items ?? item.parent?.items ?? null;
+    const isPack = Boolean(item.pack);
+    const installTree = getInstallTreeEntries(item, coreSystemId);
+
+    let rawEntries = [];
+    if (isPack) {
+        rawEntries = installTree
+            ? flattenInstallTreeEntries(installTree, coreSystemId)
+            : await resolveInstalledListEntries(item, {resolveUuid});
+    } else {
+        const listEntries = await resolveInstalledListEntries(item, {
+            ownerItems,
+            worldItems,
+            resolveUuid,
+        });
+        if (listEntries.length > 0) {
+            rawEntries = listEntries;
+        } else if (
+            installTree &&
+            (!ownerItems || !Array.isArray(item.system?.installedItems?.list))
+        ) {
+            rawEntries = flattenInstallTreeEntries(installTree, coreSystemId);
+        }
+    }
+
+    const upgrades = [];
+    for (const entry of rawEntries) {
+        const prepared = sanitizePresetUpgradeData(entry, moduleId, coreSystemId);
+        if (prepared) upgrades.push(prepared);
+    }
+    return upgrades;
 }
 
 export function hasVehicleSourcePreset(actor, moduleId) {

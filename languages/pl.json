@@ -32,7 +32,7 @@
   "CPRVEHICLES.Actions.Reload": "Przeładuj",
   "CPRVEHICLES.WeaponMount.generic": "Mocowanie",
   "CPRVEHICLES.Dialog.ReplaceVehicle.Title": "Zastąp wzorzec pojazdu",
-  "CPRVEHICLES.Dialog.ReplaceVehicle.Content": "Zastąpić konfigurację pojazdu na {name}? Nazwa, obrazek, bazowe statystyki i notatki zostaną nadpisane.",
+  "CPRVEHICLES.Dialog.ReplaceVehicle.Content": "Zastąpić konfigurację pojazdu na {name}? Nazwa, obrazek, bazowe statystyki, notatki i wbudowane ulepszenia zostaną nadpisane.",
   "CPRVEHICLES.Dialog.DeleteItem.Title": "Usuń przedmiot",
   "CPRVEHICLES.Dialog.DeleteItem.Content": "Usunąć {name} z tego pojazdu?",
   "CPRVEHICLES.Dialog.ActorPicker.Title": "Wybierz strzelca",

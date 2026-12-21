@@ -32,7 +32,7 @@
   "CPRVEHICLES.Actions.Reload": "Перезарядить",
   "CPRVEHICLES.WeaponMount.generic": "Крепление",
   "CPRVEHICLES.Dialog.ReplaceVehicle.Title": "Заменить пресет транспорта",
-  "CPRVEHICLES.Dialog.ReplaceVehicle.Content": "Заменить конфигурацию транспорта на {name}? Имя, изображение, базовые характеристики и заметки будут перезаписаны.",
+  "CPRVEHICLES.Dialog.ReplaceVehicle.Content": "Заменить конфигурацию транспорта на {name}? Имя, изображение, базовые характеристики, заметки и предустановленные улучшения будут перезаписаны.",
   "CPRVEHICLES.Dialog.DeleteItem.Title": "Удалить предмет",
   "CPRVEHICLES.Dialog.DeleteItem.Content": "Удалить {name} из этого транспорта?",
   "CPRVEHICLES.Dialog.ActorPicker.Title": "Выберите стрелка",
